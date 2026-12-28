@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Independently cross-check PQZcash/Hash/Blake2s.lean known answers without Lean.
+"""Cross-check known answers in PQZcash/Hash/Blake2s.lean and Capture/Blake2s.lean.
 
-Implements RFC 7693 BLAKE2s-256 and BLAKE2Xs (unknown output length, 0xFFFF)
-directly from the specification and verifies every `example` in the
-`Known answers` section of `PQZcash/Hash/Blake2s.lean`.
+`hashlib.blake2s` independently checks the RFC 7693 vectors (`""`, `"abc"`),
+the full-block `HinokiN1` and `HinokiA1` Merkle vectors, and the `product_gate`
+`key/v2` digest (`zakura-core/common` 901b33cfaafd88405c464aeccec7e9ae6dfbf3a1).
+
+Because Python's `hashlib.blake2s` rejects `max_depth = 0`, the `blake2xs` helper
+below is a standalone implementation of the BLAKE2X specification (Sections 2 and
+3), cross-checked against the Go `x/crypto/blake2s.NewXOF` vectors pinned in
+`crates/hinoki/src/suite.rs` at the same revision.
 """
 
 import hashlib
@@ -13,7 +18,8 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LEAN = ROOT / "PQZcash" / "Hash" / "Blake2s.lean"
+HASH_LEAN = ROOT / "PQZcash" / "Hash" / "Blake2s.lean"
+CAPTURE_LEAN = ROOT / "PQZcash" / "Hinoki" / "Capture" / "Blake2s.lean"
 
 MASK = 0xFFFFFFFF
 IV = [
@@ -34,11 +40,11 @@ SIGMA = [
 ]
 
 
-def rotr(x, n):
+def rotr(x: int, n: int) -> int:
     return ((x >> n) | (x << (32 - n))) & MASK
 
 
-def g(v, a, b, c, d, x, y):
+def g(v: list[int], a: int, b: int, c: int, d: int, x: int, y: int) -> None:
     v[a] = (v[a] + v[b] + x) & MASK
     v[d] = rotr(v[d] ^ v[a], 16)
     v[c] = (v[c] + v[d]) & MASK
@@ -52,7 +58,6 @@ def g(v, a, b, c, d, x, y):
 def blake2s(
     data: bytes,
     key: bytes = b"",
-    digest_len: int = 32,
     fanout: int = 1,
     max_depth: int = 1,
     leaf_length: int = 0,
@@ -65,7 +70,7 @@ def blake2s(
     assert len(personal) <= 8
     pers = personal.ljust(8, b"\x00")
     p = [
-        digest_len | (len(key) << 8) | (fanout << 16) | (max_depth << 24),
+        32 | (len(key) << 8) | (fanout << 16) | (max_depth << 24),
         leaf_length & MASK,
         node_offset & MASK,
         ((node_offset >> 32) & 0xFFFF) | (node_depth << 16) | (inner_len << 24),
@@ -104,10 +109,11 @@ def blake2s(
             g(v, 2, 7, 8, 13, m[s[12]], m[s[13]])
             g(v, 3, 4, 9, 14, m[s[14]], m[s[15]])
         h = [h[i] ^ v[i] ^ v[i + 8] for i in range(8)]
-    return struct.pack("<8I", *h)[:digest_len]
+    return struct.pack("<8I", *h)
 
 
 def blake2xs(key: bytes, message: bytes, length: int) -> bytes:
+    assert length <= (1 << 32) * 32
     unknown = 0xFFFF << 32
     root = blake2s(message, key=key, node_offset=unknown)
     out = bytearray()
@@ -116,7 +122,6 @@ def blake2xs(key: bytes, message: bytes, length: int) -> bytes:
         out.extend(
             blake2s(
                 root,
-                digest_len=32,
                 fanout=0,
                 max_depth=0,
                 leaf_length=32,
@@ -128,32 +133,94 @@ def blake2xs(key: bytes, message: bytes, length: int) -> bytes:
     return bytes(out[:length])
 
 
+def parse_hex_bytes(block: str) -> bytes:
+    return bytes(int(b, 16) for b in re.findall(r"0x([0-9a-fA-F]{2})", block))
+
+
 def main() -> int:
-    text = LEAN.read_text()
+    hash_text = HASH_LEAN.read_text()
+    capture_text = CAPTURE_LEAN.read_text()
     seed = bytes(range(32))
+    merkle_input = bytes(range(64))
 
-    # Cross-check against Python stdlib hashlib.blake2s too.
-    assert blake2s(b"") == hashlib.blake2s(b"").digest()
-    assert blake2s(b"abc") == hashlib.blake2s(b"abc").digest()
-
-    checks = [
-        ("empty", blake2s(b"").hex()),
-        ("abc", blake2s(b"abc").hex()),
-        ("salts", blake2xs(seed, b"Hinoki/S1/row-salts", 64).hex()),
-        ("masks", blake2xs(seed, b"Hinoki/S1/field-masks", 64).hex()),
-        ("weights", blake2xs(seed, b"Hinoki/S1/binary-weights", 64).hex()),
+    # Cross-check our reference blake2s against Python stdlib hashlib.blake2s.
+    std_vectors = [
+        ("empty", b"", b""),
+        ("abc", b"abc", b""),
+        ("merkle_node", merkle_input, b"HinokiN1"),
+        ("merkle_salted_leaf", merkle_input, b"HinokiA1"),
     ]
+    checks: list[tuple[str, str]] = []
+    for name, data, personal in std_vectors:
+        ref = blake2s(data, personal=personal)
+        std = hashlib.blake2s(data, digest_size=32, person=personal).digest()
+        assert ref == std, f"hashlib mismatch on {name}"
+        checks.append((name, ref.hex()))
+
+    for name, label in [
+        ("salts", b"Hinoki/S1/row-salts"),
+        ("masks", b"Hinoki/S1/field-masks"),
+        ("weights", b"Hinoki/S1/binary-weights"),
+    ]:
+        checks.append((name, blake2xs(seed, label, 64).hex()))
+
     # Parse every example's RHS byte list (`[0x.., ...]`).
-    rhs_blocks = re.findall(r'=\s*\[([0-9a-fx,\s]+)\]\s*:=', text)
-    found = ["".join(f"{int(b, 16):02x}" for b in re.findall(r'0x([0-9a-fA-F]{2})', blk)) for blk in rhs_blocks]
+    rhs_blocks = re.findall(r"=\s*\[([0-9a-fx,\s]+)\]\s*:=", hash_text)
+    found = [parse_hex_bytes(blk).hex() for blk in rhs_blocks]
     expected = [hex_val for _, hex_val in checks]
     if found != expected:
-        print("MISMATCH between Lean known answers and Python RFC 7693/BLAKE2Xs:")
+        print("MISMATCH between Hash/Blake2s.lean known answers and Python reference:")
+        print(f"  expected {len(expected)} vector(s), found {len(found)}")
         for (name, exp), got in zip(checks, found):
             if exp != got:
                 print(f"  {name}: expected {exp}, got {got}")
         return 1
-    print(f"OK: verified {len(checks)} BLAKE2s/BLAKE2Xs known answers against RFC 7693.")
+
+    # Also cross-check keyV2DomainBytes and productGateKeyV2 in Capture/Blake2s.lean.
+    ml = re.search(r"def keyV2DomainBytes\s*:.*?=\s*\[([0-9a-fx,\s]+)\]", capture_text, re.DOTALL)
+    if not ml:
+        print("MISMATCH: could not find keyV2DomainBytes in Capture/Blake2s.lean")
+        return 1
+    lean_label = parse_hex_bytes(ml.group(1))
+    label = b"zcash/halo2-hinoki/key/v2"
+    if lean_label != label:
+        print(f"MISMATCH on keyV2DomainBytes: expected {label!r}, got {lean_label!r}")
+        return 1
+
+    m = re.search(r"expected\s*:=\s*#v\[([0-9a-fx,\s]+)\]", capture_text)
+    if not m:
+        print("MISMATCH: could not find productGateKeyV2 expected vector in Capture/Blake2s.lean")
+        return 1
+    lean_key_digest = parse_hex_bytes(m.group(1))
+    domain = b"known answers"
+    circuit_digest = bytes.fromhex(
+        "0efacaa46ba5413f38216b247e62091bf04702837441445ca3a3b01120693cec"
+    )
+    beep_frame = bytes.fromhex("ed1204760338")
+    payload = (
+        struct.pack("<Q", len(domain))
+        + domain
+        + circuit_digest
+        + bytes([16, 20])
+        + beep_frame
+        + struct.pack("<QQQIQ", 857, 128, 128, 8, 2)
+        + bytes([14, 10])
+        + struct.pack("<I", 10)
+    )
+    std_key_digest = hashlib.blake2s(
+        struct.pack("<Q", len(label)) + label + payload,
+        digest_size=32,
+        person=b"HinokiS1",
+    ).digest()
+    if lean_key_digest != std_key_digest:
+        print("MISMATCH on productGateKeyV2:")
+        print(f"  expected {std_key_digest.hex()}, got {lean_key_digest.hex()}")
+        return 1
+
+    print(
+        f"OK: verified {len(checks)} Hash/Blake2s.lean vectors and "
+        "productGateKeyV2 (Capture/Blake2s.lean)."
+    )
     return 0
 
 
