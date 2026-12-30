@@ -31,8 +31,8 @@ the root, so at some height two different pairs have the same hash. Both are amo
 the two checks.
 
 `binding_prob_le` turns this into a probability in the classical random-oracle model: the chance
-that a classical adversary with a classical query budget outputs two such openings. The lift to a
-quantum adversary is not done. Binding compares openings only. It does not give the rows that a
+that a classical adversary with a budget of classical queries outputs two such openings. The lift to
+a quantum adversary is not done. Binding compares openings only. It does not give the rows that a
 prover has committed to but not opened, and extracting them from its queries is left to the proof
 of BEEP.
 -/

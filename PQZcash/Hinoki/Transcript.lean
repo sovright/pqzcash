@@ -45,7 +45,7 @@ Before some challenges the prover must find a nonce. The check hashes it, reads 
 the hash as a little-endian integer, and asks for enough leading zero bits. There are two versions,
 `checkWork` and `checkCircuitWork`. `leadingZeros_prob` is the chance that one hash passes, and
 `checkWork_prob_le` and `checkCircuitWork_prob_le` bound the chance that a classical adversary with
-a classical query budget passes the check (classical random-oracle model; the lift to a quantum
+a budget of classical queries passes the check (classical random-oracle model; the lift to a quantum
 adversary is not done). How this improves the soundness of the challenges that follow is not proved
 here.
 -/
@@ -411,9 +411,9 @@ theorem leadingZeros_prob {width bits : ℕ} (hw : width ≤ 64) (hb : bits ≤ 
     ENNReal.mul_inv_cancel hKc (ENNReal.natCast_ne_top _), one_mul]
 
 /-- **The cost of a proof of work (classical ROM).** Suppose that whenever a run ends in `E`, it
-has asked for a hash with `bits` leading zeros. Then a run with classical query budget `q` ends in
-`E` with probability at most `2^-bits` for each query that it makes to the transcript oracle. The
-lift to a quantum adversary is not done. -/
+has asked for a hash with `bits` leading zeros. Then a run with a budget `q` of classical queries
+ends in `E` with probability at most `2^-bits` for each query that it makes to the transcript
+oracle. The lift to a quantum adversary is not done. -/
 theorem work_prob_le {width bits : ℕ} (hw : width ≤ 64) (hb : bits ≤ 8 * width) {α : Type*}
     {A : Blake3Comp α} {q : Blake3Oracle → ℕ} (hq : A.QueryBound q) {E : Set α}
     (hE : ∀ O : blake3.Tables, A.runTables O ∈ E → ∃ x : Context × List UInt8,

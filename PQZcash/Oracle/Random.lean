@@ -149,8 +149,8 @@ variable [DecidableEq ι] [Fintype ι] [∀ i, DecidableEq (spec.domain i)]
 
 /-- **The cost of a query (classical ROM).** Suppose that an answer of oracle `i` is bad with
 probability at most `ε i n`, where `n` is the number of queries that `i` has answered before. Then
-a run with classical query budget `q` gets a bad answer with probability at most the sum of `ε i n`
-over the queries it can make.
+a run with a budget `q` of classical queries gets a bad answer with probability at most the sum of
+`ε i n` over the queries it can make.
 
 Bad answers may depend on the log so far. For a collision they are the earlier answers, and for a
 preimage hit they are a set of targets that is fixed before the query. The lift to a quantum
@@ -368,8 +368,8 @@ theorem exists_tables_of_mem_support {A : MultiOracleComp spec α} {a : α} {log
 
 /-- **From a computed collision to a probability (classical ROM).** Suppose that whenever a run
 against fixed functions ends in `E`, two of its queries to some oracle in `S` collide. Then a
-random run with classical query budget `q` ends in `E` with probability at most the sum of the
-birthday bounds for the oracles in `S`. The lift to a quantum adversary is not done. -/
+random run with a budget `q` of classical queries ends in `E` with probability at most the sum of
+the birthday bounds for the oracles in `S`. The lift to a quantum adversary is not done. -/
 theorem event_prob_le_of_collision {A : MultiOracleComp spec α} {q : ι → ℕ} (hq : A.QueryBound q)
     (S : Finset ι) {E : Set α}
     (hE : ∀ O : spec.Tables, A.runTables O ∈ E → ∃ i ∈ S, Nonempty (Collision O i (A.queries O))) :
@@ -405,8 +405,8 @@ theorem event_prob_le_of_projCollision {A : MultiOracleComp spec α} {q : ι →
 /-- **From a hit to a probability (classical ROM).** Suppose that whenever a run against fixed
 functions ends in `E`, one of its queries gets an answer in a set that is fixed for that query. If
 a uniform answer of oracle `i` is in that set with probability at most `ε i`, then a random run
-with classical query budget `q` ends in `E` with probability at most `ε i` for each query to each
-oracle `i`. The lift to a quantum adversary is not done. -/
+with a budget `q` of classical queries ends in `E` with probability at most `ε i` for each query to
+each oracle `i`. The lift to a quantum adversary is not done. -/
 theorem event_prob_le_of_hit {A : MultiOracleComp spec α} {q : ι → ℕ} (hq : A.QueryBound q)
     {targets : (x : spec.Query) → Set (spec.range x.1)} {ε : ι → ℝ≥0∞}
     (htargets : ∀ x, (uniform (spec.range x.1)).toOuterMeasure (targets x) ≤ ε x.1) {E : Set α}
